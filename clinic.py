@@ -9,6 +9,8 @@ from pathlib import Path
 
 INITIAL_MM = 100
 COMBO_WINDOW = 30 * 60
+SLIP_CHANCE = 0.05
+EMERGENCY_SLIP_CHANCE = 0.12
 CHINA_TIME = timezone(timedelta(hours=8))
 SCISSORS = (
     ("普通剪刀", 5, 15),
@@ -24,6 +26,8 @@ CUT_QUOTES = (
     "呜……剪刀说它只是来上班的，怎么还被塞了一份豹皮离职证明喵。♡",
     "咔嚓一声，候诊区的橡皮鸭齐刷刷把报纸翻到了下一页。",
     "刚刚明明听见豹皮说‘等一下’，再仔细听，是护士在催下一个号喵。",
+    "♡ 灯关一半，帘拉一半……剩下那一半留给豹皮自己脸红喵。",
+    "豹皮在知情同意书背面写了句‘再近一点’，尺子装作没看见。♡",
 )
 CRITICAL_CUT_QUOTES = (
     "♡ 咔、咔嚓……剪刀亮得我以为天亮了，结果只是豹皮上了今日头条喵。",
@@ -31,6 +35,7 @@ CRITICAL_CUT_QUOTES = (
     "这一刀还没落账，橡皮鸭已经把锦旗挂反了……快，假装没看见喵。♡",
     "剪刀太亮了……我只看见那截豹皮挥了挥手，然后坐电梯下楼了。♡",
     "仪表盘全亮了……护士看了三遍，还是把病历本倒过来签了字喵。",
+    "♡ 嘘，帘子缝里只伸进来一把尺。它贴得这么近，怎么还说自己看不清喵？",
 )
 EMERGENCY_QUOTES = (
     "♡ 急诊加号受理～请把豹皮留在一号窗口，把面子寄存在二号窗口。",
@@ -38,6 +43,14 @@ EMERGENCY_QUOTES = (
     "♡ 三号床请注意，您的豹皮已经排到了自己前面～",
     "呜……普通剪刀以为今天轮休，听见急诊铃以后自觉躲进了抽屉喵。♡",
     "♡ 急诊广播响了三遍。前两遍是挂号，第三遍是尺子在申请年假。",
+    "♡ 急诊已加号。三号床请把那声‘还要’咽回去，麦克风还开着喵。",
+)
+SLIP_QUOTES = (
+    "♡ 咔嚓……零刻度的背面亮起一盏小红灯，还挂着没取走的吊带喵。",
+    "等、等一下……广播才念到‘女士’，抽屉里的豹皮就先应了一声。♡",
+    "零号床的帘子在自己喘气。负责签字的橡皮鸭脸红到把章盖在了自己屁股上喵。",
+    "♡ 它从尺子的背面钻出来，在病历上留了个唇印……备注只写了‘负数收容中’。",
+    "托盘是空的，帘子底下却滑出来一张小纸条。‘豹皮在负一楼，过了十二点再来找我♡’",
 )
 COMBO_QUOTES = (
     "♡ 又、又连上了……剪刀已经跟着节拍自己数拍子了喵。",
@@ -58,6 +71,16 @@ CRITICAL_GROWTH_QUOTES = (
     "等、等一下喵……我们只准备了一把尺，怎么豹皮自己带了续集……♡",
     "尺子用光了，护士从隔壁借来一根晾衣绳……呜，还是不太够喵。♡",
     "门诊里的尺子互相看了一眼，最后派最长的那把去跟豹皮谈判。",
+    "♡ 尺子贴着床沿一路滑下去，护士小声问了一遍‘还没到底喵？’",
+)
+NEGATIVE_GROWTH_QUOTES = (
+    "♡ 慢一点喵……豹皮还借住在尺子的背面，帘子一动它就知道是谁来了。",
+    "负一楼请小声一点。豹皮刚用暧昧的语气跟尺子说完‘再往上挪一点’。♡",
+    "床尾挂着号码牌，背后写着‘请悄悄把我拉回零以上，别让鸭子听见喵’。",
+)
+RECOVERY_QUOTES = (
+    "♡ 回、回到地面了喵！豹皮从负一楼出来，居然还捏着小红灯的房卡。",
+    "尺子翻回了正面，背后的唇印还没擦干净。橡皮鸭把病历合上，假装什么都没看到。♡",
 )
 ACHIEVEMENTS = (
     ("初次出诊", "successes", 1),
@@ -68,7 +91,13 @@ ACHIEVEMENTS = (
 
 
 def cm(length_mm):
-    return f"{length_mm // 10}.{length_mm % 10}"
+    whole, fraction = divmod(abs(length_mm), 10)
+    sign = "-" if length_mm < 0 else ""
+    return f"{sign}{whole}.{fraction}"
+
+
+def game_form(length_mm):
+    return "♀ 女性形态" if length_mm < 0 else "♂ 男性形态"
 
 
 def day_at(timestamp):
@@ -200,8 +229,8 @@ class Clinic:
                 return f"这位群友正在休息，{wait} 秒后可以再试。{hint}"
 
             current_mm = target["length_mm"] if target else INITIAL_MM
-            if not grow and current_mm == 0:
-                return "豹皮已剪到 0.0 厘米，先用 /bbp 长一点再来！"
+            if not grow and current_mm <= 0:
+                return f"豹皮当前 {cm(current_mm)} 厘米 · {game_form(current_mm)}，先用 /bbp 长一点再来！"
 
             actor_name = actor_name or (actor["name"] if actor else "群友")
             self.remember_player(db, scope, actor_id, actor_name)
@@ -231,7 +260,7 @@ class Clinic:
             (scope, day_at(now)),
         )
         events = (
-            f"🦆 橡皮鸭替{target_name}挡了一刀！\n「手、手滑了喵……怎么剪下来一张鸭子的请假条？♡」",
+            f"🦆 橡皮鸭替{target_name}挡了一刀！\n「帘、帘子别拉那么快喵……我手里只有一张鸭子的请假条！♡」",
             f"💨 {target_name}坐着带轮子的诊疗椅溜出了门诊！\n「♡ 别追喵……我的挂号单只买了去程。」",
             f"🪧 {target_name}挂出「外出吃饭」的牌子，成功躲过一刀！\n「豹皮今天跟我一起放饭，谁都不接诊喵。」",
             f"🚪 {target_name}推开了写着「暂停营业」的门，钻了进去！\n「嘘……刚刚路过的是一条披着豹皮的过道。♡」",
@@ -249,9 +278,16 @@ class Clinic:
         if last_attempt is not None and 0 <= now - last_attempt <= COMBO_WINDOW:
             streak += actor["streak"]
         bonus = 10 if streak % 3 == 0 else 0
-        base = random.randint(minimum, maximum)
-        removed = min(base + bonus, current_mm)
-        applied_bonus = max(0, removed - base)
+        slip_chance = EMERGENCY_SLIP_CHANCE if forced else SLIP_CHANCE
+        slipped = random.random() < slip_chance
+        if slipped:
+            remaining_mm = -random.randint(5, 30)
+            applied_bonus = 0
+        else:
+            base_cut = random.randint(minimum, maximum)
+            remaining_mm = max(0, current_mm - base_cut - bonus)
+            applied_bonus = max(0, current_mm - remaining_mm - base_cut)
+        removed = current_mm - remaining_mm
         gold = index >= 2
         count = (target["received"] if target else 0) + 1
         db.execute(
@@ -276,8 +312,11 @@ class Clinic:
         target_label = "自己" if actor_id == target_id else target_name
         outcome = f"🚨 急诊加号 · {scissors}" if forced else scissors
         detail = [f"这是 {target_name} 的{label}手术，欢迎下次再来！",
-                  f"{outcome} · 剩余 {cm(current_mm - removed)} 厘米"]
+                  f"{outcome} · 剩余 {cm(remaining_mm)} 厘米"]
         quotes = CRITICAL_CUT_QUOTES if gold else CUT_QUOTES
+        if slipped:
+            detail.append(f"📋 门诊档案已切换为 {game_form(remaining_mm)}")
+            quotes = SLIP_QUOTES
         detail.append(f"「{random.choice(quotes)}」")
         if applied_bonus:
             detail.append(f"🔥 {streak} 连击 · 额外剪掉 {cm(applied_bonus)} 厘米！")
@@ -290,6 +329,8 @@ class Clinic:
         if awards:
             detail.append("解锁称号 · " + "、".join(awards))
         headline = f"✂️ {actor_name} 剪掉了{target_label}的豹皮 {cm(removed)} 厘米！"
+        if slipped:
+            headline = f"✂️ {actor_name}手抖剪断了{target_label}的豹皮！长度减少 {cm(removed)} 厘米。"
         if forced:
             headline = f"「{random.choice(EMERGENCY_QUOTES)}」\n{headline}"
         return Report(headline, "\n".join(detail))
@@ -314,10 +355,19 @@ class Clinic:
             (scope, day_at(now), gained),
         )
         target_label = "自己" if actor_id == target_id else target_name
+        new_length_mm = current_mm + gained
         quotes = CRITICAL_GROWTH_QUOTES if index else GROWTH_QUOTES
+        details = [f"{GROWTH_EVENTS[index]} · 当前长度 {cm(new_length_mm)} 厘米"]
+        if current_mm < 0 <= new_length_mm:
+            details.append(f"📋 门诊档案已恢复为 {game_form(new_length_mm)}")
+            quotes = RECOVERY_QUOTES
+        elif new_length_mm < 0:
+            details.append(f"📋 角色形态 · {game_form(new_length_mm)}")
+            quotes = NEGATIVE_GROWTH_QUOTES
+        details.append(f"「{random.choice(quotes)}」")
         return Report(
             f"📏 {actor_name} 帮{target_label}的豹皮拔长了 {cm(gained)} 厘米！",
-            f"{GROWTH_EVENTS[index]} · 当前长度 {cm(current_mm + gained)} 厘米\n「{random.choice(quotes)}」",
+            "\n".join(details),
         )
 
     def profile(self, scope, actor_id, target_id, target_name):
@@ -326,11 +376,13 @@ class Clinic:
         if row and row["opted_out"] and actor_id != target_id:
             return "这位群友已退出公开档案。"
         if row is None:
-            return f"📏 {target_name or '群友'}的豹皮长 {cm(INITIAL_MM)} 厘米 · 被剪 0 次"
+            return (f"📏 {target_name or '群友'}的豹皮长 {cm(INITIAL_MM)} 厘米 · 被剪 0 次\n"
+                    f"角色形态 · {game_form(INITIAL_MM)}")
         awards = [title for title, stat, threshold in ACHIEVEMENTS if row[stat] >= threshold]
         titles = "、".join(awards) or "暂无"
         return (
             f"📏 {target_name or row['name']}的豹皮长 {cm(row['length_mm'])} 厘米 · 被剪 {row['received']} 次\n"
+            f"角色形态 · {game_form(row['length_mm'])}\n"
             f"出诊 {row['successes']} 次 · 金剪刀以上暴击 {row['gold']} 次 · 称号 {titles}"
         )
 
@@ -348,7 +400,7 @@ class Clinic:
         if not rows:
             return f"🏆 {title} · 暂无记录"
         entries = [
-            f"{rank}. {row['name']} · {cm(row['length_mm'])} 厘米 · 被剪 {row['received']} 次"
+            f"{rank}. {row['name']} · {cm(row['length_mm'])} 厘米 · 被剪 {row['received']} 次 · {game_form(row['length_mm'])}"
             for rank, row in enumerate(rows, start=1)
         ]
         return "\n".join([f"🏆 {title}", *entries])

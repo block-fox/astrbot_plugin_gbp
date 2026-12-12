@@ -12,7 +12,7 @@ from .clinic import Clinic, Report
 
 
 PLUGIN_NAME = "astrbot_plugin_gbp"
-DESCRIPTION = "群聊赛博割包皮小游戏，支持急诊、躲避与连击、头像和双榜"
+DESCRIPTION = "群聊赛博割包皮小游戏，支持急诊、手抖剪断、负数形态和双榜"
 ONEBOT_NAMES = {"aiocqhttp", "onebot", "onebot_v11", "napcat", "llonebot", "lagrange"}
 HELP = """✂️ 赛博割包皮门诊
 /gbp [@群友] 剪短豹皮，随机抽剪刀
@@ -23,7 +23,8 @@ HELP = """✂️ 赛博割包皮门诊
 /gbp info [@群友] 查看个人档案 · /gbp today 查看日报
 /gbp leave 退出点名和群榜 · /gbp join 重新加入
 /gbp on · /gbp off 开关本群门诊（AstrBot 管理员）
-普通剪有概率被躲开，每满 3 连击最多额外剪 1.0 厘米。"""
+普通剪有概率被躲开，每满 3 连击最多额外剪 1.0 厘米。
+手抖剪断会把长度剪成负数，档案切换为女性形态。用 /bbp 拔回 0 厘米可恢复男性形态。"""
 
 
 def clean_name(name: str | None) -> str:
@@ -63,7 +64,7 @@ def avatar_for(event: AstrMessageEvent, target_id: str) -> Image | None:
     return None
 
 
-@register(PLUGIN_NAME, "block-fox", DESCRIPTION, "1.2.1")
+@register(PLUGIN_NAME, "block-fox", DESCRIPTION, "1.3.0")
 class GbpPlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
