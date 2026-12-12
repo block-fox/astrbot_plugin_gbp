@@ -2,6 +2,7 @@ import asyncio
 import json
 import re
 import sqlite3
+from collections.abc import Mapping
 
 from astrbot.api import AstrBotConfig, logger
 from astrbot.api.event import AstrMessageEvent, filter
@@ -14,6 +15,9 @@ from .clinic import Clinic, Report
 PLUGIN_NAME = "astrbot_plugin_gbp"
 DESCRIPTION = "群聊赛博割包皮小游戏，支持急诊、手抖剪断、负数形态和双榜"
 ONEBOT_NAMES = {"aiocqhttp", "onebot", "onebot_v11", "napcat", "llonebot", "lagrange"}
+QQ_OFFICIAL_NAMES = {"qq_official", "qq_official_webhook"}
+GROUP_MANAGER_ROLES = {"owner", "admin"}
+GROUP_ROLES = GROUP_MANAGER_ROLES | {"member"}
 HELP = """✂️ 赛博割包皮门诊
 /gbp [@群友] 剪短豹皮，随机抽剪刀
 /qzgbp [@群友] 急诊加号，必出钻石剪刀，跳过被剪冷却和躲避
@@ -22,13 +26,35 @@ HELP = """✂️ 赛博割包皮门诊
 -gbptop 查看被剪次数榜
 /gbp info [@群友] 查看个人档案 · /gbp today 查看日报
 /gbp leave 退出点名和群榜 · /gbp join 重新加入
-/gbp on · /gbp off 开关本群门诊（AstrBot 管理员）
+/gbp on · /gbp off 开关本群门诊（本群群主、群管或 AstrBot 管理员）
 普通剪有概率被躲开，每满 3 连击最多额外剪 1.0 厘米。
 手抖剪断会把长度剪成负数，档案切换为女性形态。用 /bbp 拔回 0 厘米可恢复男性形态。"""
 
 
 def clean_name(name: str | None) -> str:
     return " ".join((name or "").split())[:40]
+
+
+def native_group_role(event: AstrMessageEvent, group_id: str, actor_id: str) -> str | None:
+    platform = event.get_platform_name()
+    raw = getattr(event.message_obj, "raw_message", None)
+    if platform in ONEBOT_NAMES:
+        group_field, sender_field, id_field, role_field = "group_id", "sender", "user_id", "role"
+    elif platform in QQ_OFFICIAL_NAMES:
+        raw = getattr(raw, "raw_data", raw)
+        group_field, sender_field, id_field, role_field = (
+            "group_openid", "author", "member_openid", "member_role",
+        )
+    else:
+        return None
+
+    if not isinstance(raw, Mapping) or str(raw.get(group_field)) != group_id:
+        return None
+    sender = raw.get(sender_field)
+    if not isinstance(sender, Mapping) or str(sender.get(id_field)) != actor_id:
+        return None
+    role = sender.get(role_field)
+    return role if isinstance(role, str) and role in GROUP_ROLES else None
 
 
 def parse_command(event: AstrMessageEvent, command: str) -> tuple[str, list[tuple[str, str]]]:
@@ -57,14 +83,14 @@ def avatar_for(event: AstrMessageEvent, target_id: str) -> Image | None:
     platform = event.get_platform_name()
     if platform in ONEBOT_NAMES and re.fullmatch(r"[0-9]+", target_id):
         return Image.fromURL(f"https://q4.qlogo.cn/headimg_dl?dst_uin={target_id}&spec=100")
-    if platform in {"qq_official", "qq_official_webhook"} and target_id == event.get_sender_id():
+    if platform in QQ_OFFICIAL_NAMES and target_id == event.get_sender_id():
         url = event.get_extra("sender_avatar")
         if isinstance(url, str) and url.startswith("https://"):
             return Image.fromURL(url)
     return None
 
 
-@register(PLUGIN_NAME, "block-fox", DESCRIPTION, "1.3.0")
+@register(PLUGIN_NAME, "block-fox", DESCRIPTION, "1.3.1")
 class GbpPlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
@@ -73,6 +99,23 @@ class GbpPlugin(Star):
             data_dir / "clinic.sqlite3",
             enabled_by_default=bool(config.get("enabled_by_default", True)),
             cooldown=max(0, int(config.get("cooldown_seconds", 30))),
+        )
+
+    async def can_switch_group(self, event: AstrMessageEvent, group_id: str, actor_id: str) -> bool:
+        if event.is_admin():
+            return True
+        if (role := native_group_role(event, group_id, actor_id)) is not None:
+            return role in GROUP_MANAGER_ROLES
+
+        try:
+            group = await asyncio.wait_for(event.get_group(), timeout=4)
+        except Exception:
+            logger.debug("无法查询当前群的管理角色", exc_info=True)
+            return False
+        if group is None or str(group.group_id) != group_id:
+            return False
+        return str(group.group_owner) == actor_id or any(
+            str(admin_id) == actor_id for admin_id in (group.group_admins or [])
         )
 
     @filter.command("gbp")
@@ -162,8 +205,8 @@ class GbpPlugin(Star):
         elif query == ("gbp", "today"):
             reply = await asyncio.to_thread(self.clinic.today, scope)
         elif query in {("gbp", "on"), ("gbp", "off")}:
-            if not event.is_admin():
-                return event.plain_result("只有 AstrBot 管理员可以开关门诊。")
+            if not await self.can_switch_group(event, group_id, actor_id):
+                return event.plain_result("开关本群门诊需要群主、群管或 AstrBot 管理员权限。")
             reply = await asyncio.to_thread(self.clinic.switch, scope, argument == "on")
         else:
             reply = "没找到这项服务。发送 /gbp help 查看指令。"

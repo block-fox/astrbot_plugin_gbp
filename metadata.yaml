@@ -1,7 +1,7 @@
 name: astrbot_plugin_gbp
 display_name: 赛博割包皮门诊
 desc: 群聊赛博割包皮小游戏，支持急诊、手抖剪断、负数形态和双榜。
-version: v1.3.0
+version: v1.3.1
 author: block-fox
 repo: https://github.com/block-fox/astrbot_plugin_gbp
 astrbot_version: ">=4.0.0"
