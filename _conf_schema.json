@@ -1,0 +1,13 @@
+{
+  "enabled_by_default": {
+    "description": "未设置过的群默认开门诊",
+    "type": "bool",
+    "default": true
+  },
+  "cooldown_seconds": {
+    "description": "预约冷却时间（秒）",
+    "hint": "分别限制发起人连续挂号和同一群友连续被预约的间隔。设为 0 关闭冷却。",
+    "type": "int",
+    "default": 30
+  }
+}
