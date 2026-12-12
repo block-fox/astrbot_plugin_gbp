@@ -2,20 +2,20 @@ import random
 import sqlite3
 import time
 from contextlib import closing, contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 
+INITIAL_MM = 100
 CHINA_TIME = timezone(timedelta(hours=8))
-SUCCESS_LINES = (
-    "赛博手术完成，盖了一枚橡皮鸭印章。",
-    "赛博手术完成，术后赠送一张免排队券。",
-    "赛博手术完成，电子锦旗已经挂上墙。",
+SCISSORS = (
+    ("普通剪刀", 5, 15),
+    ("银剪刀", 15, 25),
+    ("金剪刀暴击", 25, 40),
+    ("钻石剪刀暴击", 40, 60),
 )
-CANCEL_LINES = (
-    "机器正在更新固件，本次预约取消，连击归零。",
-    "主治橡皮鸭临时请假，本次预约取消，连击归零。",
-)
+GROWTH_EVENTS = ("橡皮鸭热身", "弹簧暴击 ×2", "豹速暴击 ×3", "锦鲤暴击 ×5")
 ACHIEVEMENTS = (
     ("初次出诊", "successes", 1),
     ("橡皮鸭认证", "gold", 1),
@@ -24,8 +24,18 @@ ACHIEVEMENTS = (
 )
 
 
+def cm(length_mm):
+    return f"{length_mm // 10}.{length_mm % 10}"
+
+
 def day_at(timestamp):
     return datetime.fromtimestamp(timestamp, CHINA_TIME).date().isoformat()
+
+
+@dataclass(frozen=True)
+class Report:
+    headline: str
+    detail: str
 
 
 class Clinic:
@@ -33,40 +43,51 @@ class Clinic:
         self.path = path
         self.enabled_by_default = enabled_by_default
         self.cooldown = cooldown
-        with self.connect() as db:
-            db.executescript("""
-                CREATE TABLE IF NOT EXISTS clinics (
-                    scope TEXT PRIMARY KEY,
-                    enabled INTEGER NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS players (
-                    scope TEXT NOT NULL,
-                    user_id TEXT NOT NULL,
-                    name TEXT NOT NULL,
-                    joined INTEGER NOT NULL DEFAULT 0,
-                    xp INTEGER NOT NULL DEFAULT 0,
-                    successes INTEGER NOT NULL DEFAULT 0,
-                    gold INTEGER NOT NULL DEFAULT 0,
-                    received INTEGER NOT NULL DEFAULT 0,
-                    streak INTEGER NOT NULL DEFAULT 0,
-                    best_streak INTEGER NOT NULL DEFAULT 0,
-                    last_attempt INTEGER,
-                    last_received INTEGER,
-                    PRIMARY KEY (scope, user_id)
-                );
-                CREATE TABLE IF NOT EXISTS daily (
-                    scope TEXT NOT NULL,
-                    day TEXT NOT NULL,
-                    attempts INTEGER NOT NULL,
-                    successes INTEGER NOT NULL,
-                    gold INTEGER NOT NULL,
-                    PRIMARY KEY (scope, day)
-                );
-                """)
+        with self.connect(write=True) as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS clinics (
+                scope TEXT PRIMARY KEY, enabled INTEGER NOT NULL
+            )""")
+            db.execute("""CREATE TABLE IF NOT EXISTS players (
+                scope TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                successes INTEGER NOT NULL DEFAULT 0,
+                gold INTEGER NOT NULL DEFAULT 0,
+                received INTEGER NOT NULL DEFAULT 0,
+                streak INTEGER NOT NULL DEFAULT 0,
+                best_streak INTEGER NOT NULL DEFAULT 0,
+                last_attempt INTEGER,
+                last_received INTEGER,
+                PRIMARY KEY (scope, user_id)
+            )""")
+            db.execute("""CREATE TABLE IF NOT EXISTS daily (
+                scope TEXT NOT NULL,
+                day TEXT NOT NULL,
+                attempts INTEGER NOT NULL,
+                successes INTEGER NOT NULL,
+                gold INTEGER NOT NULL,
+                PRIMARY KEY (scope, day)
+            )""")
+            if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+                self.add_length_stats(db)
+
+    @staticmethod
+    def add_length_stats(db):
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(players)")}
+        db.execute(f"ALTER TABLE players ADD COLUMN length_mm INTEGER NOT NULL DEFAULT {INITIAL_MM}")
+        db.execute("ALTER TABLE players ADD COLUMN opted_out INTEGER NOT NULL DEFAULT 0")
+        db.execute("ALTER TABLE players ADD COLUMN last_growth INTEGER")
+        db.execute("ALTER TABLE players ADD COLUMN last_grown INTEGER")
+        db.execute("ALTER TABLE daily ADD COLUMN cut_mm INTEGER NOT NULL DEFAULT 0")
+        db.execute("ALTER TABLE daily ADD COLUMN growths INTEGER NOT NULL DEFAULT 0")
+        db.execute("ALTER TABLE daily ADD COLUMN grown_mm INTEGER NOT NULL DEFAULT 0")
+        if "joined" in columns:
+            # v1 stored the same value for never joining and explicitly leaving.
+            db.execute("UPDATE players SET opted_out = 1 WHERE joined = 0")
+        db.execute("PRAGMA user_version = 1")
 
     @contextmanager
     def connect(self, write=False):
-        # Each command owns its connection. BEGIN IMMEDIATE serializes checks and updates.
         with closing(sqlite3.connect(self.path, timeout=5)) as db, db:
             db.row_factory = sqlite3.Row
             if write:
@@ -96,132 +117,162 @@ class Clinic:
     def remember_player(db, scope, user_id, name):
         db.execute(
             "INSERT INTO players (scope, user_id, name) VALUES (?, ?, ?) "
-            "ON CONFLICT(scope, user_id) DO UPDATE SET name = excluded.name",
-            (scope, user_id, name),
+            "ON CONFLICT(scope, user_id) DO UPDATE SET name = COALESCE(NULLIF(?, ''), name)",
+            (scope, user_id, name or "群友", name),
         )
 
     def signup(self, scope, user_id, name, joined):
         with self.connect(write=True) as db:
-            if joined and not self.enabled(db, scope):
-                return "本群门诊今天打烊了。"
-            if joined:
-                self.remember_player(db, scope, user_id, name)
+            self.remember_player(db, scope, user_id, name)
             db.execute(
-                "UPDATE players SET joined = ? WHERE scope = ? AND user_id = ?",
-                (joined, scope, user_id),
+                "UPDATE players SET opted_out = ? WHERE scope = ? AND user_id = ?",
+                (not joined, scope, user_id),
             )
         if joined:
-            return "报名完成。群友可以点名预约你，你的积分也会进群榜。"
-        return "已退出点名和群榜。你的个人档案仍可用 /gbp info 查看。"
+            return "已加入排行榜，群友可以对你使用 /gbp 和 /bbp。"
+        return "已退出点名和群榜。你仍可以自助操作和查看自己的档案。"
 
-    def play(self, scope, actor_id, actor_name, target_id):
+    def remaining(self, last_action, now):
+        return max(0, self.cooldown - max(0, now - last_action)) if last_action is not None else 0
+
+    def play(self, scope, actor_id, actor_name, target_id, target_name, *, grow=False):
         with self.connect(write=True) as db:
             if not self.enabled(db, scope):
                 return "本群门诊今天打烊了。"
             now = int(time.time())
             actor = self.player(db, scope, actor_id)
-            target = None
-            if target_id != actor_id:
-                target = self.player(db, scope, target_id)
-                if target is None or not target["joined"]:
-                    return "对方还没报名。请等对方自己发送 /gbp join。"
+            self_action = actor_id == target_id
+            target = actor if self_action else self.player(db, scope, target_id)
+            if not self_action and target and target["opted_out"]:
+                return "这位群友已退出点名玩法。"
+            attempt_field, received_field = (
+                ("last_growth", "last_grown") if grow else ("last_attempt", "last_received")
+            )
+            if actor and (wait := self.remaining(actor[attempt_field], now)):
+                return f"这项操作还在冷却，{wait} 秒后再来。"
+            if not self_action and target and (wait := self.remaining(target[received_field], now)):
+                return f"这位群友正在休息，{wait} 秒后可以再试。"
 
-            if actor is not None and actor["last_attempt"] is not None:
-                wait = self.cooldown - (now - actor["last_attempt"])
-                if wait > 0:
-                    return f"你的挂号还在冷却，{wait} 秒后再来。"
-            if target is not None and target["last_received"] is not None:
-                wait = self.cooldown - (now - target["last_received"])
-                if wait > 0:
-                    return f"这位群友正在休息，{wait} 秒后可再次预约。"
+            current_mm = target["length_mm"] if target else INITIAL_MM
+            if not grow and current_mm == 0:
+                return "豹皮已剪到 0.0 厘米，先用 /bbp 长一点再来！"
 
-            roll = random.random()
-            success = roll >= 0.15
-            gold = roll >= 0.90
-            previous_streak = actor["streak"] if actor else 0
-            streak = previous_streak + 1 if success else 0
-            xp = (20 if gold else 10) + min(streak - 1, 5) * 2 if success else 0
-
+            actor_name = actor_name or (actor["name"] if actor else "群友")
             self.remember_player(db, scope, actor_id, actor_name)
-            db.execute(
-                """UPDATE players SET xp = xp + ?, successes = successes + ?, gold = gold + ?,
-                   streak = ?, best_streak = max(best_streak, ?), last_attempt = ?
-                   WHERE scope = ? AND user_id = ?""",
-                (xp, success, gold, streak, streak, now, scope, actor_id),
-            )
-            if target is not None:
-                db.execute(
-                    "UPDATE players SET received = received + ?, last_received = ? "
-                    "WHERE scope = ? AND user_id = ?",
-                    (success, now, scope, target_id),
-                )
-            db.execute(
-                """INSERT INTO daily VALUES (?, ?, 1, ?, ?)
-                   ON CONFLICT(scope, day) DO UPDATE SET attempts = attempts + 1,
-                   successes = successes + excluded.successes, gold = gold + excluded.gold""",
-                (scope, day_at(now), success, gold),
-            )
-            updated = self.player(db, scope, actor_id)
+            if self_action:
+                target_name = actor_name
+            else:
+                self.remember_player(db, scope, target_id, target_name)
+                target_name = target_name or (target["name"] if target else "群友")
 
-        headline = f"✂️ {actor_name} 自助挂号"
-        if target is not None:
-            headline = f"✂️ {actor_name} 为 {target['name']} 预约了赛博割包皮"
-        if not success:
-            return f"{headline}\n{random.choice(CANCEL_LINES)}"
+            if grow:
+                return self.grow(db, scope, actor_id, actor_name, target_id, target_name, current_mm, now)
+            return self.cut(db, scope, actor_id, actor_name, target_id, target_name, current_mm, actor, target, now)
 
-        outcome = "金剪刀暴击！橡皮鸭颁发了金色锦旗。" if gold else random.choice(SUCCESS_LINES)
-        result = [headline, outcome, f"+{xp} 积分 · {streak} 连击 · 共 {updated['xp']} 分"]
+    def cut(self, db, scope, actor_id, actor_name, target_id, target_name, current_mm, actor, target, now):
+        index = random.choices(range(len(SCISSORS)), weights=(60, 25, 12, 3))[0]
+        scissors, minimum, maximum = SCISSORS[index]
+        removed = min(random.randint(minimum, maximum), current_mm)
+        gold = index >= 2
+        streak = (actor["streak"] if actor else 0) + 1
+        count = (target["received"] if target else 0) + 1
+        db.execute(
+            """UPDATE players SET successes = successes + 1, gold = gold + ?,
+               streak = ?, best_streak = max(best_streak, ?), last_attempt = ?
+               WHERE scope = ? AND user_id = ?""",
+            (gold, streak, streak, now, scope, actor_id),
+        )
+        db.execute(
+            """UPDATE players SET length_mm = length_mm - ?, received = received + 1,
+               last_received = CASE WHEN ? THEN ? ELSE last_received END
+               WHERE scope = ? AND user_id = ?""",
+            (removed, actor_id != target_id, now, scope, target_id),
+        )
+        db.execute(
+            """INSERT INTO daily (scope, day, attempts, successes, gold, cut_mm) VALUES (?, ?, 1, 1, ?, ?)
+               ON CONFLICT(scope, day) DO UPDATE SET attempts = attempts + 1, successes = successes + 1,
+               gold = gold + excluded.gold, cut_mm = cut_mm + excluded.cut_mm""",
+            (scope, day_at(now), gold, removed),
+        )
+        label = "初次" if count == 1 else f"第 {count} 次"
+        target_label = "自己" if actor_id == target_id else target_name
+        detail = [f"这是 {target_name} 的{label}手术，欢迎下次再来！",
+                  f"{scissors} · 剩余 {cm(current_mm - removed)} 厘米"]
+        updated = self.player(db, scope, actor_id)
         awards = [
             title for title, stat, threshold in ACHIEVEMENTS
             if (actor[stat] if actor else 0) < threshold <= updated[stat]
         ]
         if awards:
-            result.append("解锁称号 · " + "、".join(awards))
-        return "\n".join(result)
+            detail.append("解锁称号 · " + "、".join(awards))
+        return Report(f"✂️ {actor_name} 剪掉了{target_label}的豹皮 {cm(removed)} 厘米！", "\n".join(detail))
 
-    def profile(self, scope, actor_id, target_id):
-        with self.connect() as db:
-            row = self.player(db, scope, target_id)
-        if actor_id != target_id and (row is None or not row["joined"]):
-            return "对方还没公开报名。"
-        if row is None:
-            return "你还没有门诊档案。发送 /gbp 就能自助挂号。"
-        awards = [title for title, stat, threshold in ACHIEVEMENTS if row[stat] >= threshold]
-        titles = "、".join(awards) or "暂无"
-        signup = "已报名" if row["joined"] else "未报名"
-        return (
-            f"📁 {row['name']} 的门诊档案 · {signup}\n"
-            f"积分 {row['xp']} · 成功 {row['successes']} 次 · 金剪刀 {row['gold']} 次\n"
-            f"连击 {row['streak']} · 最高 {row['best_streak']} · 接受预约 {row['received']} 次\n"
-            f"称号 · {titles}"
+    def grow(self, db, scope, actor_id, actor_name, target_id, target_name, current_mm, now):
+        index = random.choices(range(len(GROWTH_EVENTS)), weights=(65, 25, 8, 2))[0]
+        gained = random.randint(8, 25) * (1, 2, 3, 5)[index]
+        db.execute(
+            "UPDATE players SET last_growth = ? WHERE scope = ? AND user_id = ?",
+            (now, scope, actor_id),
+        )
+        db.execute(
+            """UPDATE players SET length_mm = length_mm + ?,
+               last_grown = CASE WHEN ? THEN ? ELSE last_grown END
+               WHERE scope = ? AND user_id = ?""",
+            (gained, actor_id != target_id, now, scope, target_id),
+        )
+        db.execute(
+            """INSERT INTO daily (scope, day, attempts, successes, gold, growths, grown_mm)
+               VALUES (?, ?, 0, 0, 0, 1, ?) ON CONFLICT(scope, day) DO UPDATE SET
+               growths = growths + 1, grown_mm = grown_mm + excluded.grown_mm""",
+            (scope, day_at(now), gained),
+        )
+        target_label = "自己" if actor_id == target_id else target_name
+        return Report(
+            f"📏 {actor_name} 帮{target_label}的豹皮拔长了 {cm(gained)} 厘米！",
+            f"{GROWTH_EVENTS[index]} · 当前长度 {cm(current_mm + gained)} 厘米",
         )
 
-    def leaderboard(self, scope):
+    def profile(self, scope, actor_id, target_id, target_name):
+        with self.connect() as db:
+            row = self.player(db, scope, target_id)
+        if row and row["opted_out"] and actor_id != target_id:
+            return "这位群友已退出公开档案。"
+        if row is None:
+            return f"📏 {target_name or '群友'}的豹皮长 {cm(INITIAL_MM)} 厘米 · 被剪 0 次"
+        awards = [title for title, stat, threshold in ACHIEVEMENTS if row[stat] >= threshold]
+        titles = "、".join(awards) or "暂无"
+        return (
+            f"📏 {target_name or row['name']}的豹皮长 {cm(row['length_mm'])} 厘米 · 被剪 {row['received']} 次\n"
+            f"出诊 {row['successes']} 次 · 金剪刀以上暴击 {row['gold']} 次 · 称号 {titles}"
+        )
+
+    def leaderboard(self, scope, *, by_length=False):
+        order = "length_mm DESC, received DESC" if by_length else "received DESC, length_mm DESC"
+        eligible = "" if by_length else "AND received > 0"
         with self.connect() as db:
             rows = db.execute(
-                """SELECT name, xp, successes FROM players
-                   WHERE scope = ? AND joined = 1 AND xp > 0
-                   ORDER BY xp DESC, successes DESC, user_id LIMIT 5""",
+                f"""SELECT name, length_mm, received FROM players
+                    WHERE scope = ? AND opted_out = 0 {eligible}
+                    ORDER BY {order}, user_id LIMIT 10""",
                 (scope,),
             ).fetchall()
+        title = "本群豹皮长度榜" if by_length else "本群被剪次数榜"
         if not rows:
-            return "群榜还空着。发送 /gbp join 报名，出诊成功就能上榜。"
+            return f"🏆 {title} · 暂无记录"
         entries = [
-            f"{rank}. {row['name']} · {row['xp']} 分 · {row['successes']} 次成功"
+            f"{rank}. {row['name']} · {cm(row['length_mm'])} 厘米 · 被剪 {row['received']} 次"
             for rank, row in enumerate(rows, start=1)
         ]
-        return "\n".join(["🏆 本群门诊积分榜", *entries])
+        return "\n".join([f"🏆 {title}", *entries])
 
     def today(self, scope):
         day = day_at(time.time())
         with self.connect() as db:
-            row = db.execute(
-                "SELECT attempts, successes, gold FROM daily WHERE scope = ? AND day = ?",
-                (scope, day),
-            ).fetchone()
+            row = db.execute("SELECT * FROM daily WHERE scope = ? AND day = ?", (scope, day)).fetchone()
         if row is None:
-            return f"📋 {day} 门诊日报 · 今日暂无挂号。"
+            return f"📋 {day} 门诊日报 · 今天暂无记录。"
         return (
             f"📋 {day} 门诊日报（北京时间）\n"
-            f"挂号 {row['attempts']} 次 · 成功 {row['successes']} 次 · 金剪刀 {row['gold']} 次"
+            f"剪了 {row['successes']} 次 · 共剪 {cm(row['cut_mm'])} 厘米\n"
+            f"拔了 {row['growths']} 次 · 共长 {cm(row['grown_mm'])} 厘米"
         )

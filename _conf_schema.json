@@ -5,8 +5,8 @@
     "default": true
   },
   "cooldown_seconds": {
-    "description": "预约冷却时间（秒）",
-    "hint": "分别限制发起人连续挂号和同一群友连续被预约的间隔。设为 0 关闭冷却。",
+    "description": "操作冷却时间（秒）",
+    "hint": "剪和拔分别计时。连续发起同一操作或同一群友连续收到同一操作时触发。设为 0 关闭冷却。",
     "type": "int",
     "default": 30
   }

@@ -1,7 +1,7 @@
 name: astrbot_plugin_gbp
 display_name: 赛博割包皮门诊
-desc: 群聊门诊小游戏。自助挂号、点名预约、金剪刀暴击、连击称号、群榜和日报。
-version: v1.0.0
+desc: 群聊赛博割包皮小游戏，支持长度变化、剪刀与暴击、头像和双榜。
+version: v1.1.0
 author: block-fox
 repo: https://github.com/block-fox/astrbot_plugin_gbp
 astrbot_version: ">=4.0.0"

@@ -1,25 +1,27 @@
 # ✂️ 赛博割包皮门诊
 
-AstrBot 群聊小游戏。发 `/gbp` 自助挂号，攒门诊积分、连击和橡皮鸭称号。玩法灵感来自群聊积分插件 [CCB Super](https://github.com/Bamboorat0908/astrbot_plugin_ccb_super)。
+AstrBot 群聊小游戏。每位群友初始有 10.0 厘米豹皮。剪短和拔长会改变长度，每次成功剪短还会给被剪者记一次手术。玩法参考 [CCB Super](https://github.com/Bamboorat0908/astrbot_plugin_ccb_super)。
 
 ## 安装
 
-在 AstrBot 管理面板的插件管理页选择从仓库安装，填写 `https://github.com/block-fox/astrbot_plugin_gbp`。插件使用 Python 标准库。指令示例使用默认的 `/` 唤醒前缀。
+在 AstrBot 管理面板的插件管理页选择从仓库安装，填写 `https://github.com/block-fox/astrbot_plugin_gbp`。插件使用 Python 标准库。
 
 ## 指令
 
 | 指令 | 玩法 |
 | --- | --- |
-| `/gbp` | 自助挂号 |
-| `/gbp @群友` | 为已报名的群友预约，需要聊天平台提供原生 @ |
-| `/gbp join` | 报名点名预约、公开档案和群积分榜 |
-| `/gbp leave` | 退出点名、公开档案和群榜。自己的档案仍可查看 |
-| `/gbp info` 或 `/gbp info @群友` | 查自己或已报名群友的档案与称号 |
-| `/gbp top` | 查看本群积分前五名 |
-| `/gbp today` | 查看北京时间当天的挂号、成功和暴击次数 |
+| `/gbp [@群友]` | 剪短自己或一位群友的豹皮，随机抽剪刀 |
+| `/bbp [@群友]` | 拔长自己或一位群友的豹皮，随机触发 2、3 或 5 倍暴击 |
+| `-gbplen [@群友]` | 按剩余长度看本群前十，或 @ 一位群友查看长度 |
+| `-gbptop` | 按被剪次数看本群前十，次数相同时按剩余长度排列 |
+| `/gbp info [@群友]` | 查看个人长度、被剪次数和称号 |
+| `/gbp today` | 查看本群北京时间当天的剪、拔次数及总厘米数 |
+| `/gbp leave` 或 `/gbp join` | 退出或重新加入点名和群榜 |
 | `/gbp on` 或 `/gbp off` | AstrBot 管理员开关本群门诊 |
-| `/gbp help` | 查看指令列表 |
+| `/gbp help` | 查看玩法 |
 
-普通成功积 10 分。金剪刀暴击概率 10%，基础分翻倍。连续成功每多一单就加 2 分，连击奖励最多 10 分。15% 的预约会取消并清空当前连击。挂号和被预约都默认冷却 30 秒。
+`gbp`、`bbp`、`gbplen` 和 `gbptop` 都接受 `/` 与 `-` 前缀。点名需要平台提供原生 @。战报在 OneBot 上显示被操作群友的头像。QQ 官方机器人能提供发送者头像时，自助战报也可显示头像。
 
-配置项 `enabled_by_default` 控制新群的初始开关，`cooldown_seconds` 控制冷却间隔。群开关和战绩保存在 `data/plugin_data/astrbot_plugin_gbp/clinic.sqlite3`，重载插件后保留。每个适配器实例下的各群独立统计。
+普通、银、金、钻石剪刀按顺序剪得更多。每刀最多剪掉当前剩余长度，剪到零后可以用 `/bbp` 长回来。剪和拔各自默认冷却 30 秒，面板的 `cooldown_seconds` 设为 `0` 可关闭冷却。
+
+群开关、长度与战绩保存在 `data/plugin_data/astrbot_plugin_gbp/clinic.sqlite3`。从 v1.0.0 升级会保留已有群设置和统计。旧版有记录的玩家从 10.0 厘米起步，过去成功接受群友预约的次数计入被剪次数。旧版未报名的玩家可用 `/gbp join` 加入点名和群榜。
