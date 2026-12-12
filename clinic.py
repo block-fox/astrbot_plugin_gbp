@@ -8,6 +8,7 @@ from pathlib import Path
 
 
 INITIAL_MM = 100
+COMBO_WINDOW = 30 * 60
 CHINA_TIME = timezone(timedelta(hours=8))
 SCISSORS = (
     ("普通剪刀", 5, 15),
@@ -135,7 +136,7 @@ class Clinic:
     def remaining(self, last_action, now):
         return max(0, self.cooldown - max(0, now - last_action)) if last_action is not None else 0
 
-    def play(self, scope, actor_id, actor_name, target_id, target_name, *, grow=False):
+    def play(self, scope, actor_id, actor_name, target_id, target_name, *, grow=False, forced=False):
         with self.connect(write=True) as db:
             if not self.enabled(db, scope):
                 return "本群门诊今天打烊了。"
@@ -150,8 +151,11 @@ class Clinic:
             )
             if actor and (wait := self.remaining(actor[attempt_field], now)):
                 return f"这项操作还在冷却，{wait} 秒后再来。"
-            if not self_action and target and (wait := self.remaining(target[received_field], now)):
-                return f"这位群友正在休息，{wait} 秒后可以再试。"
+            if not self_action and not forced and target and (
+                wait := self.remaining(target[received_field], now)
+            ):
+                hint = "" if grow else " 也可以用 -qzgbp 走急诊。"
+                return f"这位群友正在休息，{wait} 秒后可以再试。{hint}"
 
             current_mm = target["length_mm"] if target else INITIAL_MM
             if not grow and current_mm == 0:
@@ -167,14 +171,45 @@ class Clinic:
 
             if grow:
                 return self.grow(db, scope, actor_id, actor_name, target_id, target_name, current_mm, now)
-            return self.cut(db, scope, actor_id, actor_name, target_id, target_name, current_mm, actor, target, now)
+            if not forced and not self_action and random.random() < 0.10:
+                return self.dodge(db, scope, actor_id, actor_name, target_name, now)
+            return self.cut(
+                db, scope, actor_id, actor_name, target_id, target_name, current_mm, actor, target, now,
+                forced=forced,
+            )
 
-    def cut(self, db, scope, actor_id, actor_name, target_id, target_name, current_mm, actor, target, now):
-        index = random.choices(range(len(SCISSORS)), weights=(60, 25, 12, 3))[0]
+    def dodge(self, db, scope, actor_id, actor_name, target_name, now):
+        db.execute(
+            "UPDATE players SET streak = 0, last_attempt = ? WHERE scope = ? AND user_id = ?",
+            (now, scope, actor_id),
+        )
+        db.execute(
+            """INSERT INTO daily (scope, day, attempts, successes, gold) VALUES (?, ?, 1, 0, 0)
+               ON CONFLICT(scope, day) DO UPDATE SET attempts = attempts + 1""",
+            (scope, day_at(now)),
+        )
+        events = (
+            f"🦆 橡皮鸭替{target_name}挡了一刀！",
+            f"💨 {target_name}坐着带轮子的诊疗椅溜出了门诊！",
+            f"🪧 {target_name}挂出「外出吃饭」的牌子，成功躲过一刀！",
+        )
+        return f"{random.choice(events)} {actor_name}的连击归零。"
+
+    def cut(self, db, scope, actor_id, actor_name, target_id, target_name, current_mm, actor, target, now, *, forced):
+        index = (
+            len(SCISSORS) - 1
+            if forced else random.choices(range(len(SCISSORS)), weights=(60, 25, 12, 3))[0]
+        )
         scissors, minimum, maximum = SCISSORS[index]
-        removed = min(random.randint(minimum, maximum), current_mm)
+        last_attempt = actor["last_attempt"] if actor else None
+        streak = 1
+        if last_attempt is not None and 0 <= now - last_attempt <= COMBO_WINDOW:
+            streak += actor["streak"]
+        bonus = 10 if streak % 3 == 0 else 0
+        base = random.randint(minimum, maximum)
+        removed = min(base + bonus, current_mm)
+        applied_bonus = max(0, removed - base)
         gold = index >= 2
-        streak = (actor["streak"] if actor else 0) + 1
         count = (target["received"] if target else 0) + 1
         db.execute(
             """UPDATE players SET successes = successes + 1, gold = gold + ?,
@@ -196,8 +231,11 @@ class Clinic:
         )
         label = "初次" if count == 1 else f"第 {count} 次"
         target_label = "自己" if actor_id == target_id else target_name
+        outcome = f"🚨 急诊加号 · {scissors}" if forced else scissors
         detail = [f"这是 {target_name} 的{label}手术，欢迎下次再来！",
-                  f"{scissors} · 剩余 {cm(current_mm - removed)} 厘米"]
+                  f"{outcome} · 剩余 {cm(current_mm - removed)} 厘米"]
+        if applied_bonus:
+            detail.append(f"🔥 {streak} 连击 · 额外剪掉 {cm(applied_bonus)} 厘米！")
         updated = self.player(db, scope, actor_id)
         awards = [
             title for title, stat, threshold in ACHIEVEMENTS

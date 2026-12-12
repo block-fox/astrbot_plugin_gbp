@@ -12,16 +12,18 @@ from .clinic import Clinic, Report
 
 
 PLUGIN_NAME = "astrbot_plugin_gbp"
-DESCRIPTION = "群聊赛博割包皮小游戏，支持长度变化、剪刀与暴击、头像和双榜"
+DESCRIPTION = "群聊赛博割包皮小游戏，支持急诊、躲避与连击、头像和双榜"
 ONEBOT_NAMES = {"aiocqhttp", "onebot", "onebot_v11", "napcat", "llonebot", "lagrange"}
 HELP = """✂️ 赛博割包皮门诊
 /gbp [@群友] 剪短豹皮，随机抽剪刀
+/qzgbp [@群友] 急诊加号，必出钻石剪刀，跳过被剪冷却和躲避
 /bbp [@群友] 拔长豹皮，有概率触发暴击
 -gbplen 查看长度榜 · -gbplen @群友 查一人长度
 -gbptop 查看被剪次数榜
 /gbp info [@群友] 查看个人档案 · /gbp today 查看日报
 /gbp leave 退出点名和群榜 · /gbp join 重新加入
-/gbp on · /gbp off 开关本群门诊（AstrBot 管理员）"""
+/gbp on · /gbp off 开关本群门诊（AstrBot 管理员）
+普通剪有概率被躲开，每满 3 连击最多额外剪 1.0 厘米。"""
 
 
 def clean_name(name: str | None) -> str:
@@ -61,7 +63,7 @@ def avatar_for(event: AstrMessageEvent, target_id: str) -> Image | None:
     return None
 
 
-@register(PLUGIN_NAME, "block-fox", DESCRIPTION, "1.1.0")
+@register(PLUGIN_NAME, "block-fox", DESCRIPTION, "1.2.0")
 class GbpPlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
@@ -76,6 +78,11 @@ class GbpPlugin(Star):
     async def gbp(self, event: AstrMessageEvent):
         """剪短豹皮。发送 /gbp help 查看玩法。"""
         yield await self.handle(event, "gbp")
+
+    @filter.command("qzgbp")
+    async def qzgbp(self, event: AstrMessageEvent):
+        """急诊加号，必出钻石剪刀，跳过被剪冷却和躲避。"""
+        yield await self.handle(event, "qzgbp")
 
     @filter.command("bbp")
     async def bbp(self, event: AstrMessageEvent):
@@ -92,7 +99,7 @@ class GbpPlugin(Star):
         """查看本群被剪次数榜。"""
         yield await self.handle(event, "gbptop")
 
-    @filter.regex(r"^[-/](gbplen|gbptop|gbp|bbp)(?:\s|$)")
+    @filter.regex(r"^[-/](gbplen|gbptop|qzgbp|gbp|bbp)(?:\s|$)")
     async def prefixed_command(self, event: AstrMessageEvent):
         # The normal command filters handle prefixes consumed by AstrBot.
         # This handles literal '-' and '/' when they were not consumed.
@@ -127,10 +134,10 @@ class GbpPlugin(Star):
             return event.plain_result("值班机器人今天只负责挂号。")
 
         query = (command, argument)
-        if command in {"gbp", "bbp"} and not argument:
+        if command in {"gbp", "qzgbp", "bbp"} and not argument:
             report = await asyncio.to_thread(
                 self.clinic.play, scope, actor_id, actor_name, target_id, target_name,
-                grow=command == "bbp",
+                grow=command == "bbp", forced=command == "qzgbp",
             )
             if isinstance(report, Report):
                 portrait = avatar_for(event, target_id)
@@ -145,7 +152,7 @@ class GbpPlugin(Star):
             reply = await asyncio.to_thread(self.clinic.profile, scope, actor_id, target_id, target_name)
             return event.plain_result(reply)
         if mentions:
-            return event.plain_result("点名请用 /gbp、/bbp 或 -gbplen 后面跟一位群友。")
+            return event.plain_result("点名请用 /gbp、/qzgbp、/bbp 或 -gbplen 后面跟一位群友。")
 
         if query in {("gbptop", ""), ("gbp", "top"), ("gbplen", "")}:
             reply = await asyncio.to_thread(self.clinic.leaderboard, scope, by_length=command == "gbplen")
