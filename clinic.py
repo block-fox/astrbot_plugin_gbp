@@ -17,6 +17,48 @@ SCISSORS = (
     ("钻石剪刀暴击", 40, 60),
 )
 GROWTH_EVENTS = ("橡皮鸭热身", "弹簧暴击 ×2", "豹速暴击 ×3", "锦鲤暴击 ×5")
+CUT_QUOTES = (
+    "咔嚓……咦，托盘里只有一张写着‘豹皮到此一游’的小纸条喵。♡",
+    "剪、剪完了喵……长度少了，门诊八卦倒是多了一厘米。♡",
+    "嘘……豹皮正在跟尺子冷战，今天它俩谁都不肯先报数。",
+    "呜……剪刀说它只是来上班的，怎么还被塞了一份豹皮离职证明喵。♡",
+    "咔嚓一声，候诊区的橡皮鸭齐刷刷把报纸翻到了下一页。",
+    "刚刚明明听见豹皮说‘等一下’，再仔细听，是护士在催下一个号喵。",
+)
+CRITICAL_CUT_QUOTES = (
+    "♡ 咔、咔嚓……剪刀亮得我以为天亮了，结果只是豹皮上了今日头条喵。",
+    "呜哇……尺子把数字报了一遍，又用气声报了一遍。怎么还是这么多喵……♡",
+    "这一刀还没落账，橡皮鸭已经把锦旗挂反了……快，假装没看见喵。♡",
+    "剪刀太亮了……我只看见那截豹皮挥了挥手，然后坐电梯下楼了。♡",
+    "仪表盘全亮了……护士看了三遍，还是把病历本倒过来签了字喵。",
+)
+EMERGENCY_QUOTES = (
+    "♡ 急诊加号受理～请把豹皮留在一号窗口，把面子寄存在二号窗口。",
+    "急诊灯一亮，钻石剪刀自己签了到……它比今天的值班医生还准时喵。♡",
+    "♡ 三号床请注意，您的豹皮已经排到了自己前面～",
+    "呜……普通剪刀以为今天轮休，听见急诊铃以后自觉躲进了抽屉喵。♡",
+    "♡ 急诊广播响了三遍。前两遍是挂号，第三遍是尺子在申请年假。",
+)
+COMBO_QUOTES = (
+    "♡ 又、又连上了……剪刀已经跟着节拍自己数拍子了喵。",
+    "橡皮鸭每刀鼓一次掌，鼓到这儿，它才想起自己没有手。",
+    "前一张单还热着，后一张已经叠上去了……打印机也想加入连击喵。♡",
+    "嘘……别停，柜台那只鸭子刚用两只翅膀数完，还在找第三只。",
+)
+GROWTH_QUOTES = (
+    "♡ 慢、慢一点喵……尺子刚下班，现在在门口等公交呢。",
+    "它好像又拉长了一点……也可能是尺子的第一格偷偷请假了。",
+    "呜……豹皮悄悄往前蹭了一格，还以为没人注意到喵。♡",
+    "橡皮鸭说要帮忙扶尺，结果先把自己量了三遍。",
+    "豹皮把新长出来的那一段卷好，说是留给明天的自己当早餐。",
+)
+CRITICAL_GROWTH_QUOTES = (
+    "♡ 呜哇……已经伸到尺子背面去了！这下该从哪头开始量喵……",
+    "数字往上一跳，橡皮鸭当场把病历本折成了卷尺。♡",
+    "等、等一下喵……我们只准备了一把尺，怎么豹皮自己带了续集……♡",
+    "尺子用光了，护士从隔壁借来一根晾衣绳……呜，还是不太够喵。♡",
+    "门诊里的尺子互相看了一眼，最后派最长的那把去跟豹皮谈判。",
+)
 ACHIEVEMENTS = (
     ("初次出诊", "successes", 1),
     ("橡皮鸭认证", "gold", 1),
@@ -189,11 +231,12 @@ class Clinic:
             (scope, day_at(now)),
         )
         events = (
-            f"🦆 橡皮鸭替{target_name}挡了一刀！",
-            f"💨 {target_name}坐着带轮子的诊疗椅溜出了门诊！",
-            f"🪧 {target_name}挂出「外出吃饭」的牌子，成功躲过一刀！",
+            f"🦆 橡皮鸭替{target_name}挡了一刀！\n「手、手滑了喵……怎么剪下来一张鸭子的请假条？♡」",
+            f"💨 {target_name}坐着带轮子的诊疗椅溜出了门诊！\n「♡ 别追喵……我的挂号单只买了去程。」",
+            f"🪧 {target_name}挂出「外出吃饭」的牌子，成功躲过一刀！\n「豹皮今天跟我一起放饭，谁都不接诊喵。」",
+            f"🚪 {target_name}推开了写着「暂停营业」的门，钻了进去！\n「嘘……刚刚路过的是一条披着豹皮的过道。♡」",
         )
-        return f"{random.choice(events)} {actor_name}的连击归零。"
+        return f"{random.choice(events)}\n{actor_name}的连击归零。"
 
     def cut(self, db, scope, actor_id, actor_name, target_id, target_name, current_mm, actor, target, now, *, forced):
         index = (
@@ -234,8 +277,11 @@ class Clinic:
         outcome = f"🚨 急诊加号 · {scissors}" if forced else scissors
         detail = [f"这是 {target_name} 的{label}手术，欢迎下次再来！",
                   f"{outcome} · 剩余 {cm(current_mm - removed)} 厘米"]
+        quotes = CRITICAL_CUT_QUOTES if gold else CUT_QUOTES
+        detail.append(f"「{random.choice(quotes)}」")
         if applied_bonus:
             detail.append(f"🔥 {streak} 连击 · 额外剪掉 {cm(applied_bonus)} 厘米！")
+            detail.append(f"「{random.choice(COMBO_QUOTES)}」")
         updated = self.player(db, scope, actor_id)
         awards = [
             title for title, stat, threshold in ACHIEVEMENTS
@@ -243,7 +289,10 @@ class Clinic:
         ]
         if awards:
             detail.append("解锁称号 · " + "、".join(awards))
-        return Report(f"✂️ {actor_name} 剪掉了{target_label}的豹皮 {cm(removed)} 厘米！", "\n".join(detail))
+        headline = f"✂️ {actor_name} 剪掉了{target_label}的豹皮 {cm(removed)} 厘米！"
+        if forced:
+            headline = f"「{random.choice(EMERGENCY_QUOTES)}」\n{headline}"
+        return Report(headline, "\n".join(detail))
 
     def grow(self, db, scope, actor_id, actor_name, target_id, target_name, current_mm, now):
         index = random.choices(range(len(GROWTH_EVENTS)), weights=(65, 25, 8, 2))[0]
@@ -265,9 +314,10 @@ class Clinic:
             (scope, day_at(now), gained),
         )
         target_label = "自己" if actor_id == target_id else target_name
+        quotes = CRITICAL_GROWTH_QUOTES if index else GROWTH_QUOTES
         return Report(
             f"📏 {actor_name} 帮{target_label}的豹皮拔长了 {cm(gained)} 厘米！",
-            f"{GROWTH_EVENTS[index]} · 当前长度 {cm(current_mm + gained)} 厘米",
+            f"{GROWTH_EVENTS[index]} · 当前长度 {cm(current_mm + gained)} 厘米\n「{random.choice(quotes)}」",
         )
 
     def profile(self, scope, actor_id, target_id, target_name):

@@ -63,7 +63,7 @@ def avatar_for(event: AstrMessageEvent, target_id: str) -> Image | None:
     return None
 
 
-@register(PLUGIN_NAME, "block-fox", DESCRIPTION, "1.2.0")
+@register(PLUGIN_NAME, "block-fox", DESCRIPTION, "1.2.1")
 class GbpPlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
