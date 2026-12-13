@@ -18,6 +18,26 @@ SCISSORS = (
     ("金剪刀暴击", 25, 40),
     ("钻石剪刀暴击", 40, 60),
 )
+CUT_INCIDENTS = (
+    None,  # Normal operation.
+    (
+        "🪨 {target_name}的包皮垢太硬，剪刀当场卡住了！",
+        "咔、咔……对不起喵，地质队说这层岩得先排号。♡",
+    ),
+    (
+        "🍄 {target_name}的豹皮冒出一朵蘑菇，抢先替豹皮签了拒剪单！",
+        "请叫我家属喵。这格尺子已经被我们菌落租到下个月了。",
+    ),
+    (
+        "🪞 剪刀找错了床，把{target_name}在镜子里的倒影剪成了两截！",
+        "♡ 镜子开了两张收据，一张给左半边，一张给右半边。",
+    ),
+    (
+        "📠 挂号机吞了{target_name}的单子，吐出来一张八十年后的复诊票！",
+        "嘘……机器刚才打了个嗝，屏幕上显示‘请携带孙子复诊’。♡",
+    ),
+)
+CUT_INCIDENT_WEIGHTS = (90, 6, 2, 1, 1)
 GROWTH_EVENTS = ("橡皮鸭热身", "弹簧暴击 ×2", "豹速暴击 ×3", "锦鲤暴击 ×5")
 CUT_QUOTES = (
     "咔嚓……咦，托盘里只有一张写着‘豹皮到此一游’的小纸条喵。♡",
@@ -244,12 +264,23 @@ class Clinic:
                 return self.grow(db, scope, actor_id, actor_name, target_id, target_name, current_mm, now)
             if not forced and not self_action and random.random() < 0.10:
                 return self.dodge(db, scope, actor_id, actor_name, target_name, now)
+            incident = random.choices(CUT_INCIDENTS, weights=CUT_INCIDENT_WEIGHTS)[0]
+            if incident is not None:
+                self.record_failed_cut(db, scope, actor_id, now)
+                headline, quote = incident
+                detail = [
+                    "🚨 急诊手术失败" if forced else "✂️ 手术失败",
+                    f"当前长度 {cm(current_mm)} 厘米 · {actor_name}的连击归零。",
+                    f"「{quote}」",
+                ]
+                return Report(headline.format(target_name=target_name), "\n".join(detail))
             return self.cut(
                 db, scope, actor_id, actor_name, target_id, target_name, current_mm, actor, target, now,
                 forced=forced,
             )
 
-    def dodge(self, db, scope, actor_id, actor_name, target_name, now):
+    @staticmethod
+    def record_failed_cut(db, scope, actor_id, now):
         db.execute(
             "UPDATE players SET streak = 0, last_attempt = ? WHERE scope = ? AND user_id = ?",
             (now, scope, actor_id),
@@ -259,6 +290,9 @@ class Clinic:
                ON CONFLICT(scope, day) DO UPDATE SET attempts = attempts + 1""",
             (scope, day_at(now)),
         )
+
+    def dodge(self, db, scope, actor_id, actor_name, target_name, now):
+        self.record_failed_cut(db, scope, actor_id, now)
         events = (
             f"🦆 橡皮鸭替{target_name}挡了一刀！\n「帘、帘子别拉那么快喵……我手里只有一张鸭子的请假条！♡」",
             f"💨 {target_name}坐着带轮子的诊疗椅溜出了门诊！\n「♡ 别追喵……我的挂号单只买了去程。」",

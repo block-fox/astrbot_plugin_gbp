@@ -20,7 +20,7 @@ GROUP_MANAGER_ROLES = {"owner", "admin"}
 GROUP_ROLES = GROUP_MANAGER_ROLES | {"member"}
 HELP = """✂️ 赛博割包皮门诊
 /gbp [@群友] 剪短豹皮，随机抽剪刀
-/qzgbp [@群友] 急诊加号，必出钻石剪刀，跳过被剪冷却和躲避
+/qzgbp [@群友] 急诊加号，用钻石剪刀，跳过被剪冷却和躲避
 /bbp [@群友] 拔长豹皮，有概率触发暴击
 -gbplen 查看长度榜 · -gbplen @群友 查一人长度
 -gbptop 查看被剪次数榜
@@ -28,6 +28,7 @@ HELP = """✂️ 赛博割包皮门诊
 /gbp leave 退出点名和群榜 · /gbp join 重新加入
 /gbp on · /gbp off 开关本群门诊（本群群主、群管或 AstrBot 管理员）
 普通剪有概率被躲开，每满 3 连击最多额外剪 1.0 厘米。
+普通和急诊出诊都有 10% 的概率遇到随机事故，手术失败时连击归零。
 手抖剪断会把长度剪成负数，档案切换为女性形态。用 /bbp 拔回 0 厘米可恢复男性形态。"""
 
 
@@ -90,7 +91,7 @@ def avatar_for(event: AstrMessageEvent, target_id: str) -> Image | None:
     return None
 
 
-@register(PLUGIN_NAME, "block-fox", DESCRIPTION, "1.3.1")
+@register(PLUGIN_NAME, "block-fox", DESCRIPTION, "1.4.0")
 class GbpPlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
@@ -125,7 +126,7 @@ class GbpPlugin(Star):
 
     @filter.command("qzgbp")
     async def qzgbp(self, event: AstrMessageEvent):
-        """急诊加号，必出钻石剪刀，跳过被剪冷却和躲避。"""
+        """急诊加号，用钻石剪刀，跳过被剪冷却和躲避。"""
         yield await self.handle(event, "qzgbp")
 
     @filter.command("bbp")
